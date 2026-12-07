@@ -65,6 +65,11 @@ async def async_setup_entry(
 
 
 class WhatsThatPlaneSensor(CoordinatorEntity, SensorEntity):
+    # Flight data includes FR24's full route trail and routinely exceeds the recorder's 16 KB
+    # attribute limit, so it was being dropped anyway, with a warning on every update.
+    # The flight count (the state) is still recorded.
+    _unrecorded_attributes = frozenset({"config", "flights", "historic_flights"})
+
     def __init__(self, coordinator):
         super().__init__(coordinator)
         self._attr_name = "Visible Flights"

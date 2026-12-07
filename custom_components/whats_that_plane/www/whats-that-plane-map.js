@@ -43,6 +43,24 @@ class WhatsThatPlaneMap extends HTMLElement {
           color: var(--primary-text-color);
           text-align: center;
         }
+        #status {
+          display: none;
+          position: absolute;
+          top: 10px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 1000;
+          max-width: 70%;
+          padding: 4px 10px;
+          border-radius: 4px;
+          background-color: rgba(255, 255, 255, 0.9);
+          color: #000;
+          border: 2px solid rgba(0,0,0,0.2);
+          font-family: var(--primary-font-family, sans-serif);
+          font-size: 12px;
+          text-align: center;
+          pointer-events: none;
+        }
         .leaflet-popup-content-wrapper, .leaflet-popup-tip {
           background-color: #fff;
           color: #000;
@@ -142,6 +160,7 @@ class WhatsThatPlaneMap extends HTMLElement {
       <div id="loader"><div class="lds-ring"><div></div><div></div><div></div><div></div></div><p>Loading Map...</p></div>
       <div id="map-container">
         <div id="map"></div>
+        <div id="status"></div>
         <div id="info-card">
           <div id="info-card-header">
             <div id="info-card-header-text">
@@ -531,15 +550,32 @@ class WhatsThatPlaneMap extends HTMLElement {
   updateMap() {
     if (!this._hass) return;
     const entityState = this._hass.states[this._config.entity];
+    // Don't replace the card on a missing or unavailable entity: both are usually transient
+    // (HA starting up, FR24 rate-limiting), and the card must recover when data returns.
     if (!entityState) {
-        this.renderError(`Entity not found: ${this._config.entity}`);
+        this._setStatus(`Entity not found: ${this._config.entity}`);
         return;
     }
 
+    if (!entityState.attributes || !entityState.attributes.config) {
+        this._setStatus(this.staticElementsDrawn
+            ? 'Flight data temporarily unavailable, showing last known flights'
+            : 'Waiting for flight data…');
+        return;
+    }
+
+    this._setStatus(null);
     this._state = entityState;
 
     if (!this.staticElementsDrawn) this.drawStaticElements();
     this.drawFlightElements();
+  }
+
+  _setStatus(message) {
+    const status = this.shadowRoot.getElementById('status');
+    if (!status) return;
+    status.textContent = message || '';
+    status.style.display = message ? 'block' : 'none';
   }
 
   drawStaticElements() {
@@ -793,14 +829,26 @@ class WhatsThatPlaneMap extends HTMLElement {
   }
 
   _loadScript(src) {
-    return new Promise((resolve, reject) => {
-      if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
-      const script = document.createElement('script');
-      script.src = src;
-      script.onload = resolve;
-      script.onerror = reject;
-      document.head.appendChild(script);
-    });
+    // Share one in-flight load between card instances. Previously a second card (or a card
+    // re-created while Leaflet was still downloading) found the <script> tag, resolved
+    // immediately before `L` existed, and got stuck on "Could not load the map".
+    window.__whatsThatPlaneScripts = window.__whatsThatPlaneScripts || {};
+    const loads = window.__whatsThatPlaneScripts;
+    if (!loads[src]) {
+      loads[src] = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = (err) => {
+          // Allow a retry on the next card load instead of caching the failure.
+          script.remove();
+          delete loads[src];
+          reject(err);
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return loads[src];
   }
 
   getCardSize() { return 6; }
