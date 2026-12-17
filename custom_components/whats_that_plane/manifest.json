@@ -7,7 +7,6 @@
     "codeowners": ["@8bither0"],
     "requirements": [
       "FlightRadarAPI>=1.6.1",
-      "dpath==2.2.0",
       "geopy==2.4.1"
     ],
     "version": "1.0.0",

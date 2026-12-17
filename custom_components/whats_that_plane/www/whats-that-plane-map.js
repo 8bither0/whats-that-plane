@@ -12,6 +12,7 @@ class WhatsThatPlaneMap extends HTMLElement {
     this._locationMarker = null;
     this._fovCone = null;
     this._updateTimer = null;
+    this._lastEntityState = null;
     this.goldenRatioConjugate = 0.61803398875;
     this.hue = Math.random();
     this._selectedFlightId = null;
@@ -248,6 +249,12 @@ class WhatsThatPlaneMap extends HTMLElement {
           this.mapInitialized = true;
       }
 
+      // HA sets hass whenever any entity changes, but its state objects are immutable: the same
+      // object means our sensor hasn't changed, so there is nothing to redraw.
+      const entityState = hass.states[this._config?.entity];
+      if (entityState === this._lastEntityState) return;
+      this._lastEntityState = entityState;
+
       if (this._updateTimer) {
         cancelAnimationFrame(this._updateTimer);
       }
@@ -408,7 +415,9 @@ class WhatsThatPlaneMap extends HTMLElement {
             await this._loadScript('/local/community/whats_that_plane/leaflet.js');
         }
 
-        if (L.DomUtil.setPosition) {
+        // Patch once per page, not once per card, or every new map adds another wrapper.
+        if (L.DomUtil.setPosition && !L.DomUtil.__whatsThatPlanePatched) {
+            L.DomUtil.__whatsThatPlanePatched = true;
             const originalSetPosition = L.DomUtil.setPosition;
             L.DomUtil.setPosition = function (el, point) {
                 originalSetPosition(el, point.floor());
@@ -724,12 +733,13 @@ class WhatsThatPlaneMap extends HTMLElement {
 
   _zoomToOrigin(flight) {
     if (!flight || !this._map) return;
-    this._temporarilyHidePaths();
     if (flight.origin_latitude && flight.origin_longitude) {
+        this._temporarilyHidePaths();
         this._map.flyTo([flight.origin_latitude, flight.origin_longitude], 12, { duration: 0.5 });
     } else if (flight.trail && flight.trail.length > 0) {
         const firstPoint = flight.trail[flight.trail.length - 1];
         if (firstPoint.lat && firstPoint.lng) {
+            this._temporarilyHidePaths();
             this._map.flyTo([firstPoint.lat, firstPoint.lng], 12, { duration: 0.5 });
         }
     }
@@ -737,8 +747,9 @@ class WhatsThatPlaneMap extends HTMLElement {
 
   _zoomToDestination(flight) {
     if (!flight || !this._map) return;
-    this._temporarilyHidePaths();
+    // Hide paths only if the map will move: the moveend event is what shows them again.
     if (flight.destination_latitude && flight.destination_longitude) {
+        this._temporarilyHidePaths();
         this._map.flyTo([flight.destination_latitude, flight.destination_longitude], 12, { duration: 0.5 });
     }
   }
